@@ -1,0 +1,26 @@
+# ============================================================
+# 运行时数据 —— 绝不入库
+# storage/cache/ 存的是每台机器、每次请求都会变化的拨测缓存、
+# flock 锁文件和计数熔断标记。入库会导致每次跑代码都脏工作区，
+# 多人协作时必然在 PR/合并上互相冲突。目录本身靠 .gitkeep 保留。
+# ============================================================
+/storage/cache/*
+!/storage/cache/.gitkeep
+
+# 本地个性化配置（config/setting.json.example 才是模板）
+/config/setting.local.json
+
+# Composer 依赖（本项目零依赖，仅防御）
+/vendor/
+
+# 日志
+*.log
+
+# 编辑器 / 系统垃圾
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -9,6 +9,7 @@ LemonIPW的PHP后端替代。覆盖kangle虚拟主机与nginx两种部署方式
 | PHP | **≥ 8.0**（建议 8.2+，代码使用 `str_starts_with` / `match` / 属性提升等 8.0 语法） |
 | 扩展 | curl、sockets、openssl、json（虚拟主机一般自带） |
 | 目录权限 | `storage/cache/` 必须可写（缓存 + 计数熔断标记都存这里） |
+| 行尾符 | 仓库已用 `.gitattributes` 锁定 **LF**。Windows 下检出请保持 `core.autocrlf=true`，否则提交会产生整文件级 diff |
 
 ## 二、目录结构
 
@@ -16,16 +17,23 @@ LemonIPW的PHP后端替代。覆盖kangle虚拟主机与nginx两种部署方式
 
 ```
 站点根/
+├── .gitattributes          ← 行尾统一 LF
+├── .gitignore              ← 已排除 storage/cache 运行时数据
 ├── public/                 ← Web 根目录（面板绑定/nginx root 指向这里）
 │   └── index.php
 ├── src/                    ← 业务代码
+│   └── Network/
+│       └── ReqResolve.php  ← 请求级解析覆盖（dns/resolve 参数）
 ├── config/
-│   └── setting.json
+│   ├── setting.json        ← 实际配置
+│   └── setting.json.example ← 配置模板
 ├── deploy/
 │   └── kangle.rewrite      ← kangle 伪静态模板
 └── storage/
-    └── cache/              ← 需可写
+    └── cache/              ← 需可写；内容为运行时数据，不入库（仅 .gitkeep 占位）
 ```
+
+> **`storage/cache/` 下的 `*.json` / `*.lock` 是每台机器、每次请求都会变的拨测缓存与 flock 锁文件，已由 `.gitignore` 排除。不要把该目录内容提交回仓库**——它是多人协作时 PR 冲突的主要来源。
 
 ## 三、方式一：kangle 虚拟主机（已验证可行）
 
@@ -101,7 +109,14 @@ server {
     "dnssec-server": "8.8.8.8:53,9.9.9.9:53",
     "access-token": "",
     "node-id": "",
-    "error-pages": {}
+    "error-pages": {
+        "401": "",
+        "403": "",
+        "404": "",
+        "418": "",
+        "500": "",
+        "204": ""
+    }
 }
 ```
 
@@ -113,7 +128,7 @@ server {
 | `dns-server` | 逗号分隔的 `IP:PORT` 或 `http(s)://` DoH URL | 默认 `119.28.28.28:53`（国内可达）。第一个为主，查询失败自动切换下一个；IPv6 服务器写 `[addr]:port` |
 | `block-private-ips` | **布尔** `true`/`false` | 默认 true（SSRF 防护）。**必须写 JSON 布尔**，写字符串 `"false"` 会关闭防护 |
 | `cors` | 逗号分隔的 Origin | 空 = 允许所有来源 |
-| `counter-url` | 统计接口 URL | 空 = 关闭计数 |
+| `counter-url` | 统计接口 URL | 空 = 关闭计数。官方发布版默认指向作者统计端（用于收集节点调用量），作者不推荐改动；自建节点请留空 |
 | `dnssec-server` | 逗号分隔的 DNS | 默认 `8.8.8.8:53,9.9.9.9:53`。DNSSEC 查询专用（国内公共 DNS 的 53 端口不响应 DNSSEC 的 DO 位），网络失败自动轮询 |
 | `access-token` | 字符串 | 空 = 关闭鉴权；非空时 `/v1/*` 接口要求请求头 `Authorization: Bearer <access-token>`，否则 418（对齐 Go 版 tokenCheck，健康检查 `/` 不受影响） |
 | `node-id` | 字符串 | 节点身份标识。非空时随计数请求追加 `node=<node-id>` 参数，供统计端区分节点；留空不上报 |
@@ -171,3 +186,21 @@ curl "https://example.com/v1/tcping/example.com?port=443&resolve4=example.com:93
 | 报 `str_starts_with()` 未定义 | PHP < 8.0 → 换 PHP 版本 |
 | detail/dns 端点全报 DNS 超时 | `dns-server` 配了国内不可达的地址（如 1.1.1.1）→ 改 `119.28.28.28:53` |
 | `storage/cache/counter_fuse.json` 出现 | 计数接口不可达触发熔断（1 小时后自动恢复），可删文件立即恢复 |
+| `git status` 冒出一堆 `storage/cache/*.json` / `*.lock` | 已由 `.gitignore` 排除。若仍被跟踪，执行 `git rm -r --cached storage/cache` 后再提交 |
+| 拉代码后大量文件显示"整个文件都改了" | 行尾符不一致（CRLF vs LF）。仓库已锁 LF，本地设 `git config core.autocrlf true` 后 `git checkout -- .` |
+| DoH 查询报 `SSL certificate ... self-signed certificate in certificate chain` | 本机 PHP 没配 CA 根证书，与代码无关。下载 [cacert.pem](https://curl.se/ca/cacert.pem) 后，在 php.ini 里配 `curl.cainfo` 和 `openssl.cafile` 指向它并重启 PHP |
+| `host_record` 返回 `127.0.0.1`，响应头里出现 `Connection Established` | 服务器设了 `HTTP_PROXY` / `HTTPS_PROXY` 环境变量，探测流量走了本地代理。清掉这两个变量即恢复直连 |
+
+## 八、更新记录
+
+### 对齐上游 v4.9.0（合并 PR #1）
+
+- 移植上游 Go 版的**请求级自定义 DNS 与自定义解析参数**：`dns` / `dns4` / `dns6` / `resolve` / `resolve4` / `resolve6`（用法见第六节）。
+- 新增 `src/Network/ReqResolve.php`：解析参数归一化与校验；全部非法返回 `400`，混写时丢弃非法项。
+- `DnsClient` / `HttpProbe` / `TcpPinger` / `Ssrf` 及 5 个 Service 同步适配按次解析覆盖，带覆盖的请求按独立缓存键隔离。
+
+### 仓库整理
+
+- `storage/cache/` 运行时缓存移出版本库（原有 34 个缓存/锁文件被误入库，是 PR 冲突的主要来源），新增 `.gitignore` + `.gitkeep` 占位。
+- 新增 `.gitattributes`，行尾统一 LF。
+- `composer.json` 的 `php` 约束由 `>=8.2` 修正为 `>=8.0`，与代码实际使用的语法（`str_starts_with` / `match` / 属性提升）及本文档对齐。

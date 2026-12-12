@@ -1,0 +1,21 @@
+# 统一行尾为 LF（PHP 项目最终跑在 Linux，CRLF 入库会让每次跨平台提交
+# 产生整文件级 diff，也是 PR 冲突的另一大来源）
+* text=auto eol=lf
+
+# 源码 / 配置 / 文档强制 LF
+*.php      text eol=lf
+*.json     text eol=lf
+*.md       text eol=lf
+*.rewrite  text eol=lf
+*.example  text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# 二进制
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.zip  binary
+*.lock binary
